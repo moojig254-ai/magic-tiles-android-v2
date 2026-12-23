@@ -1,8 +1,0 @@
-{
-  "appId": "mn.squadron.magictiles",
-  "appName": "Magic Tiles MN",
-  "webDir": "www",
-  "android": {
-    "allowMixedContent": true
-  }
-}
