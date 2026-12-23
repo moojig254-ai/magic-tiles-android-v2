@@ -9,11 +9,11 @@
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     font-family: system-ui, -apple-system, sans-serif;
-    background: #140f24; color: #fff;
+    background: #0d1020; color: #fff;
   }
   body[data-theme="golden"] {
-    --bg1: #161028; --bg2: #3a230b; --lane: rgba(255,255,255,0.05);
-    --tile: #0b0d14; --tile-border: #ffd166; --hold: #ff9f1c; --accent: #ffd166;
+    --bg1: #161028; --bg2: #3a230b; --lane: rgba(255,255,255,0.06);
+    --tile: #1a2038; --tile-border: #ffd166; --hold: #ff9f1c; --accent: #ffd166;
     --glow: 0 0 22px rgba(255,209,102,0.65);
   }
   body[data-theme="neon"] {
@@ -39,22 +39,22 @@
 
   #hud {
     position: fixed; top: 0; left: 0; right: 0; z-index: 100;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 12px 14px; background: linear-gradient(to bottom, rgba(0,0,0,0.78), transparent);
-    pointer-events: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 10px 10px; background: linear-gradient(to bottom, rgba(0,0,0,0.85), transparent);
+    pointer-events: none; flex-wrap: wrap;
   }
-  .hud-group { display: flex; gap: 6px; align-items: center; pointer-events: auto; flex-wrap: wrap; }
+  .hud-group { display: flex; gap: 5px; align-items: center; pointer-events: auto; flex-wrap: wrap; }
   .pill {
-    background: rgba(15, 20, 40, 0.92); border: 1px solid rgba(255,255,255,0.18);
-    border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700;
+    background: rgba(15, 20, 40, 0.94); border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 999px; padding: 5px 9px; font-size: 11px; font-weight: 700;
   }
   select, button {
-    background: rgba(15, 20, 40, 0.95); color: #fff; border: 1px solid var(--accent);
-    border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+    background: rgba(15, 20, 40, 0.96); color: #fff; border: 1px solid var(--accent);
+    border-radius: 999px; padding: 5px 9px; font-size: 11px; font-weight: 700; cursor: pointer;
     pointer-events: auto; touch-action: manipulation;
   }
   canvas {
-    display: block; width: 100vw; height: 100vh; background: #140f24;
+    display: block; width: 100vw; height: 100vh; background: #0d1020;
     position: relative; z-index: 1; touch-action: none;
   }
   #overlay {
@@ -88,6 +88,11 @@
     </div>
     <div class="hud-group">
       <button id="soundBtn" type="button">Дуу: ON</button>
+      <select id="songSelect" aria-label="Song">
+        <option value="mn_folk">Монгол ая 1</option>
+        <option value="mn_steppe">Монгол ая 2</option>
+        <option value="piano">Piano</option>
+      </select>
       <select id="themeSelect" aria-label="Theme">
         <option value="golden">Golden</option>
         <option value="neon">Neon</option>
@@ -95,4 +100,419 @@
         <option value="sakura">Sakura</option>
         <option value="synthwave">Synthwave</option>
       </select>
-      <button id="restartBtn" type="button" onclick="
+      <button id="restartBtn" type="button" onclick="window.__mtStart && window.__mtStart(event)">Дахин</button>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div id="overlay">
+    <div class="badge">Piano Rhythm Edition · v3</div>
+    <h1 id="overlayTitle" style="margin:0;font-size:32px;letter-spacing:0.5px;">Magic Tiles MN</h1>
+    <p class="sub" id="overlaySub">4 баганад унах хавтанг дарж, урт хавтанг барьж оноо цуглуул. 3 амьтай, олон хуруу зэрэг ажиллана.</p>
+    <button id="startBtn" type="button" onclick="window.__mtStart && window.__mtStart(event)">Эхлэх</button>
+    <div id="errLog"></div>
+  </div>
+
+<script>
+(function () {
+  const errLog = document.getElementById('errLog');
+  function showErr(msg) {
+    if (errLog) errLog.textContent = msg ? String(msg) : '';
+  }
+  window.addEventListener('error', (e) => showErr(e.message || e.error));
+  window.addEventListener('unhandledrejection', (e) => showErr(e.reason && e.reason.message ? e.reason.message : e.reason));
+
+  const STORAGE = {
+    best: 'mtmn_v2_best_score',
+    sound: 'mtmn_v2_sound_enabled',
+    theme: 'mtmn_v2_theme',
+    song: 'mtmn_v2_song'
+  };
+
+  function safeGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (_) { return d; } }
+  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const livesEl = document.getElementById('lives');
+  const comboEl = document.getElementById('combo');
+  const soundBtn = document.getElementById('soundBtn');
+  const songSelect = document.getElementById('songSelect');
+  const themeSelect = document.getElementById('themeSelect');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlaySub = document.getElementById('overlaySub');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const LANES = 4;
+  const SONGS = {
+    mn_folk: [293.66, 329.63, 392.00, 440.00, 587.33, 440.00, 392.00, 329.63],
+    mn_steppe: [220.00, 261.63, 293.66, 329.63, 392.00, 440.00, 392.00, 329.63],
+    piano: [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25]
+  };
+
+  let audioCtx = null;
+  let soundEnabled = safeGet(STORAGE.sound, '1') !== '0';
+  let bestScore = Number(safeGet(STORAGE.best, '0')) || 0;
+  let currentSong = safeGet(STORAGE.song, 'mn_folk');
+  if (!SONGS[currentSong]) currentSong = 'mn_folk';
+  songSelect.value = currentSong;
+  let noteIndex = 0;
+
+  let w = 360, h = 640, laneW = 90, tileSeq = 0;
+  let tiles = [], particles = [], popups = [], laneFlash = [0, 0, 0, 0], activeHolds = new Map();
+  let score = 0, lives = 3, combo = 0, maxCombo = 0, running = false, speed = 350, spawnTimer = 0, lastTime = 0, rafId = 0, bgPhase = 0;
+
+  const savedTheme = safeGet(STORAGE.theme, '');
+  if (savedTheme && themeSelect.querySelector('option[value="' + savedTheme + '"]')) {
+    themeSelect.value = savedTheme;
+    document.body.dataset.theme = savedTheme;
+  }
+
+  function showOverlay() {
+    overlay.classList.remove('hidden');
+    overlay.style.display = 'flex';
+  }
+
+  function hideOverlay() {
+    overlay.classList.add('hidden');
+    overlay.style.display = 'none';
+  }
+
+  function syncHud() {
+    scoreEl.textContent = String(score);
+    bestEl.textContent = String(bestScore);
+    livesEl.textContent = '♥'.repeat(Math.max(0, lives)) || '♡';
+    comboEl.textContent = String(combo);
+    soundBtn.textContent = 'Дуу: ' + (soundEnabled ? 'ON' : 'OFF');
+  }
+
+  function resize() {
+    if (!canvas || !ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    w = Math.max(1, Math.round(rect.width || window.innerWidth || 360));
+    h = Math.max(1, Math.round(rect.height || window.innerHeight || 640));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    laneW = w / LANES;
+  }
+
+  function ensureAudio() {
+    if (!soundEnabled) return null;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    } catch (_) {}
+    return audioCtx;
+  }
+
+  function playTone(freq, duration, comboBoost) {
+    const c = ensureAudio();
+    if (!c) return;
+    try {
+      const now = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.detune.setValueAtTime(Math.min(120, (comboBoost || 0) * 2), now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + (duration || 0.18));
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + (duration || 0.18) + 0.02);
+    } catch (_) {}
+  }
+
+  function playMissTone() {
+    const c = ensureAudio();
+    if (!c) return;
+    try {
+      const now = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(60, now + 0.24);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    } catch (_) {}
+  }
+
+  function vibrate(pattern) {
+    if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (_) {} }
+  }
+
+  function spawnParticles(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 65 + Math.random() * 200;
+      particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, color });
+    }
+  }
+
+  function spawnPopup(x, y, text, color) {
+    popups.push({ x, y, text, color, life: 1 });
+  }
+
+  function cssVar(name) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+  }
+
+  function nextFreq() {
+    const seq = SONGS[currentSong] || SONGS.mn_folk;
+    const freq = seq[noteIndex % seq.length];
+    noteIndex += 1;
+    return freq;
+  }
+
+  function spawnTile(customY) {
+    const lane = Math.floor(Math.random() * LANES);
+    const isHold = Math.random() < 0.25;
+    const length = isHold ? h * (0.20 + Math.random() * 0.14) : Math.min(h * 0.17, 130);
+    const freq = nextFreq();
+    tiles.push({
+      id: ++tileSeq,
+      lane,
+      y: typeof customY === 'number' ? customY : -length,
+      length,
+      isHold,
+      freq,
+      holding: false,
+      done: false
+    });
+  }
+
+  function resetGame() {
+    tiles = []; particles = []; popups = []; laneFlash = [0, 0, 0, 0]; activeHolds.clear();
+    score = 0; lives = 3; combo = 0; maxCombo = 0; noteIndex = 0;
+    speed = Math.max(330, h * 0.44);
+    spawnTimer = 0.22;
+    spawnTile(h * 0.45);
+    spawnTile(h * 0.12);
+    syncHud();
+  }
+
+  function saveBestIfNeeded() {
+    if (score > bestScore) { bestScore = score; safeSet(STORAGE.best, String(bestScore)); }
+  }
+
+  function loseLife(reason, lane) {
+    lives -= 1; combo = 0;
+    playMissTone(); vibrate([45, 30, 65]);
+    spawnPopup((lane || 0) * laneW + laneW / 2, h * 0.78, 'MISS', '#ff5b6e');
+    syncHud();
+    if (lives <= 0) {
+      running = false; cancelAnimationFrame(rafId); saveBestIfNeeded(); syncHud();
+      overlayTitle.textContent = 'Дууслаа';
+      overlaySub.textContent = reason + ' · Оноо: ' + score + ' · Best: ' + bestScore + ' · Max Combo: ' + maxCombo + 'x';
+      startBtn.textContent = 'Дахин тоглох';
+      showOverlay();
+    }
+  }
+
+  let lastStartTs = 0;
+  function forceStart(e) {
+    if (e) { e.stopPropagation(); }
+    const now = Date.now();
+    if (now - lastStartTs < 180) return;
+    lastStartTs = now;
+    showErr('');
+    hideOverlay();
+    cancelAnimationFrame(rafId);
+    resize();
+    ensureAudio();
+    resetGame();
+    running = true;
+    lastTime = performance.now();
+    draw();
+    rafId = requestAnimationFrame(loop);
+  }
+  window.__mtStart = forceStart;
+
+  function handlePointerDown(e) {
+    if (!running) return;
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const lane = Math.min(LANES - 1, Math.max(0, Math.floor(x / laneW)));
+    const accent = cssVar('--accent') || '#ffd166';
+
+    let target = null;
+    for (const t of tiles) {
+      if (t.done || t.lane !== lane) continue;
+      const bottom = t.y + t.length;
+      if (bottom >= h * 0.20 && t.y <= h + 40) {
+        if (!target || bottom > target.y + target.length) target = t;
+      }
+    }
+
+    if (target) {
+      playTone(target.freq, target.isHold ? 0.45 : 0.18, combo);
+      combo += 1; maxCombo = Math.max(maxCombo, combo);
+      const gained = 10 + Math.min(40, combo * 2);
+      score += gained; saveBestIfNeeded(); syncHud();
+      laneFlash[lane] = 1;
+      const hitY = Math.min(h * 0.85, Math.max(80, y));
+      spawnParticles(lane * laneW + laneW / 2, hitY, accent, 14);
+      spawnPopup(lane * laneW + laneW / 2, hitY - 16, combo >= 10 ? 'PERFECT +' + gained : '+' + gained, accent);
+      vibrate(10);
+      speed = Math.min(h * 0.98, speed + 4);
+      if (target.isHold) { target.holding = true; activeHolds.set(e.pointerId, target); }
+      else { target.done = true; }
+    } else if (y > h * 0.55) {
+      loseLife('Хоосон хэсэгт дарлаа', lane);
+    }
+  }
+
+  function handlePointerUp(e) {
+    const held = activeHolds.get(e.pointerId);
+    if (held) { held.holding = false; held.done = true; activeHolds.delete(e.pointerId); }
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    bgPhase += dt * 0.24;
+    spawnTimer -= dt;
+    const interval = Math.max(0.24, (h * 0.26) / speed);
+    if (spawnTimer <= 0) { spawnTile(); spawnTimer = interval; }
+    for (let i = 0; i < LANES; i++) laneFlash[i] = Math.max(0, laneFlash[i] - dt * 4.5);
+
+    let holdScoreAdded = false;
+    for (const t of tiles) {
+      if (t.done) continue;
+      t.y += speed * dt;
+      if (t.holding) {
+        score += Math.round(dt * 120); holdScoreAdded = true;
+        if (t.y + t.length >= h) { t.holding = false; t.done = true; }
+      } else if (t.y > h) {
+        t.done = true; loseLife('Хавтан алдлаа', t.lane);
+        if (!running) return;
+      }
+    }
+    if (holdScoreAdded) { saveBestIfNeeded(); scoreEl.textContent = String(score); bestEl.textContent = String(bestScore); }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * 2.8;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const m = popups[i]; m.y -= dt * 92; m.life -= dt * 1.9;
+      if (m.life <= 0) popups.splice(i, 1);
+    }
+    tiles = tiles.filter(t => !t.done && t.y < h + 200);
+    draw();
+    if (running) rafId = requestAnimationFrame(loop);
+  }
+
+  function draw() {
+    if (!ctx) return;
+    if (!w || !h || !laneW) resize();
+
+    const accent = cssVar('--accent') || '#ffd166';
+    const tileColor = '#1b2238';
+    const holdColor = cssVar('--hold') || '#ff9f1c';
+
+    ctx.fillStyle = '#0d1020';
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < LANES; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.02)';
+      ctx.fillRect(i * laneW, 0, Math.max(1, laneW - 2), h);
+      if (laneFlash[i] > 0.01) {
+        ctx.fillStyle = 'rgba(255,255,255,' + (laneFlash[i] * 0.22) + ')';
+        ctx.fillRect(i * laneW, 0, laneW, h);
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+      ctx.beginPath(); ctx.moveTo(i * laneW, 0); ctx.lineTo(i * laneW, h); ctx.stroke();
+    }
+
+    const hitLine = h * 0.82;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, hitLine); ctx.lineTo(w, hitLine); ctx.stroke();
+
+    for (const t of tiles) {
+      if (t.done) continue;
+      const x = t.lane * laneW + 4;
+      const width = Math.max(20, laneW - 8);
+      ctx.fillStyle = t.holding ? accent : (t.isHold ? holdColor : tileColor);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.5;
+      roundRect(ctx, x, t.y, width, t.length, 12);
+      ctx.fill(); ctx.stroke();
+    }
+
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4 * p.life + 1, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const m of popups) {
+      ctx.globalAlpha = Math.max(0, m.life); ctx.font = '800 18px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.fillStyle = m.color; ctx.fillText(m.text, m.x, m.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function roundRect(c, x, y, width, height, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + width, y, x + width, y + height, r);
+    c.arcTo(x + width, y + height, x, y + height, r);
+    c.arcTo(x, y + height, x, y, r);
+    c.arcTo(x, y, x + width, y, r);
+    c.closePath();
+  }
+
+  soundBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    soundEnabled = !soundEnabled;
+    safeSet(STORAGE.sound, soundEnabled ? '1' : '0');
+    if (soundEnabled) ensureAudio();
+    syncHud();
+  });
+
+  songSelect.addEventListener('change', () => {
+    currentSong = SONGS[songSelect.value] ? songSelect.value : 'mn_folk';
+    noteIndex = 0;
+    safeSet(STORAGE.song, currentSong);
+  });
+
+  themeSelect.addEventListener('change', () => {
+    document.body.dataset.theme = themeSelect.value;
+    safeSet(STORAGE.theme, themeSelect.value);
+    draw();
+  });
+
+  startBtn.addEventListener('click', forceStart);
+  startBtn.addEventListener('touchstart', forceStart, { passive: true });
+  restartBtn.addEventListener('click', forceStart);
+  canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
+  window.addEventListener('pointerup', handlePointerUp);
+  window.addEventListener('pointercancel', handlePointerUp);
+  window.addEventListener('resize', resize);
+
+  syncHud();
+  resize();
+  draw();
+})();
+</script>
+</body>
+</html>
