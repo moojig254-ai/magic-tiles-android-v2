@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Magic Tiles MN</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #070913; color: #fff;
+  }
+  body[data-theme="neon"] { --bg: #070913; --lane: rgba(255,255,255,0.06); --accent: #00f5d4; --tile: #141b33; --hold: #ff2a85; --glow: 0 0 18px rgba(0,245,212,0.55); }
+  body[data-theme="royal"] { --bg: #120d24; --lane: rgba(255,215,120,0.06); --accent: #ffd166; --tile: #241942; --hold: #c77dff; --glow: 0 0 18px rgba(255,209,102,0.5); }
+  body[data-theme="sakura"] { --bg: #1b0d18; --lane: rgba(255,182,193,0.08); --accent: #ff8fab; --tile: #33182b; --hold: #fb6f92; --glow: 0 0 18px rgba(255,143,171,0.55); }
+  body[data-theme="synthwave"] { --bg: #0d0221; --lane: rgba(255,0,128,0.08); --accent: #ff007f; --tile: #240046; --hold: #00bbf9; --glow: 0 0 18px rgba(255,0,127,0.6); }
+
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 14px; background: linear-gradient(to bottom, rgba(0,0,0,0.75), transparent);
+    pointer-events: none;
+  }
+  .hud-group { display: flex; gap: 8px; align-items: center; pointer-events: auto; }
+  .pill {
+    background: rgba(15, 20, 40, 0.85); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700;
+    backdrop-filter: blur(8px);
+  }
+  select, button {
+    background: rgba(15, 20, 40, 0.9); color: #fff; border: 1px solid var(--accent);
+    border-radius: 999px; padding: 6px 11px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; background: var(--bg); }
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: rgba(5, 7, 16, 0.86); backdrop-filter: blur(10px); text-align: center; padding: 24px;
+  }
+  #overlay.hidden { display: none; }
+  #startBtn {
+    padding: 14px 34px; font-size: 17px; border-radius: 999px;
+    background: var(--accent); color: #080a12; border: none; box-shadow: var(--glow);
+  }
+  .sub { opacity: 0.8; font-size: 14px; max-width: 340px; line-height: 1.5; }
+</style>
+</head>
+<body data-theme="neon">
+  <div id="hud">
+    <div class="hud-group">
+      <div class="pill">Оноо: <span id="score">0</span></div>
+      <div class="pill">Combo: <span id="combo">0</span>x</div>
+    </div>
+    <div class="hud-group">
+      <select id="themeSelect" aria-label="Theme">
+        <option value="neon">Neon</option>
+        <option value="royal">Royal</option>
+        <option value="sakura">Sakura</option>
+        <option value="synthwave">Synthwave</option>
+      </select>
+      <button id="restartBtn" type="button">Дахин</button>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div id="overlay">
+    <h1 id="overlayTitle" style="margin:0;font-size:32px;letter-spacing:0.5px;">Magic Tiles MN</h1>
+    <p class="sub" id="overlaySub">4 баганад унах хавтанг дарж, урт хавтанг барьж оноо цуглуул. Олон хуруу зэрэг ажиллана.</p>
+    <button id="startBtn" type="button">Эхлэх</button>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const comboEl = document.getElementById('combo');
+  const themeSelect = document.getElementById('themeSelect');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlaySub = document.getElementById('overlaySub');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const LANES = 4;
+  const NOTES = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25];
+  let audioCtx = null;
+  let w = 0, h = 0, laneW = 0;
+  let tiles = [], activeHolds = new Map();
+  let score = 0, combo = 0, running = false, speed = 340, spawnTimer = 0, lastTime = 0, rafId = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    laneW = w / LANES;
+  }
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playTone(freq, duration = 0.16) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  function cssVar(name) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+  }
+
+  function spawnTile() {
+    const lane = Math.floor(Math.random() * LANES);
+    const isHold = Math.random() < 0.28;
+    const length = isHold ? h * (0.22 + Math.random() * 0.16) : Math.min(h * 0.18, 130);
+    const freq = NOTES[Math.floor(Math.random() * NOTES.length)];
+    tiles.push({
+      id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()),
+      lane,
+      y: -length,
+      length,
+      isHold,
+      freq,
+      hit: false,
+      holding: false,
+      done: false
+    });
+  }
+
+  function resetGame() {
+    tiles = [];
+    activeHolds.clear();
+    score = 0;
+    combo = 0;
+    speed = Math.max(320, h * 0.42);
+    spawnTimer = 0.25;
+    scoreEl.textContent = '0';
+    comboEl.textContent = '0';
+  }
+
+  function gameOver(reason) {
+    running = false;
+    cancelAnimationFrame(rafId);
+    overlayTitle.textContent = 'Дууслаа';
+    overlaySub.textContent = `${reason} · Оноо: ${score} · Дээд Combo: ${combo}x`;
+    startBtn.textContent = 'Дахин тоглох';
+    overlay.classList.remove('hidden');
+  }
+
+  function startGame() {
+    ensureAudio();
+    resetGame();
+    overlay.classList.add('hidden');
+    running = true;
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function handlePointerDown(e) {
+    if (!running) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const lane = Math.min(LANES - 1, Math.max(0, Math.floor(x / laneW)));
+
+    let target = null;
+    for (const t of tiles) {
+      if (t.done || t.lane !== lane) continue;
+      const top = t.y;
+      const bottom = t.y + t.length;
+      if (bottom >= h * 0.35 && top <= h + 40) {
+        if (!target || bottom > target.y + target.length) target = t;
+      }
+    }
+
+    if (target) {
+      ensureAudio();
+      playTone(target.freq, target.isHold ? 0.45 : 0.18);
+      combo += 1;
+      score += 10 + Math.min(40, combo * 2);
+      scoreEl.textContent = String(score);
+      comboEl.textContent = String(combo);
+      speed = Math.min(h * 0.95, speed + 4);
+      if (target.isHold) {
+        target.holding = true;
+        activeHolds.set(e.pointerId, target);
+      } else {
+        target.done = true;
+      }
+    } else if (y > h * 0.55) {
+      gameOver('Хоосон хэсэгт дарлаа');
+    }
+  }
+
+  function handlePointerUp(e) {
+    const held = activeHolds.get(e.pointerId);
+    if (held) {
+      held.holding = false;
+      held.done = true;
+      activeHolds.delete(e.pointerId);
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    spawnTimer -= dt;
+    const interval = Math.max(0.24, (h * 0.25) / speed);
+    if (spawnTimer <= 0) {
+      spawnTile();
+      spawnTimer = interval;
+    }
+
+    for (const t of tiles) {
+      if (t.done) continue;
+      t.y += speed * dt;
+      if (t.holding) {
+        score += Math.round(dt * 120);
+        scoreEl.textContent = String(score);
+        if (t.y + t.length >= h) {
+          t.holding = false;
+          t.done = true;
+        }
+      } else if (t.y > h) {
+        gameOver('Хавтан алдлаа');
+        return;
+      }
+    }
+
+    tiles = tiles.filter(t => !t.done && t.y < h + 200);
+    draw();
+    if (running) rafId = requestAnimationFrame(loop);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, w, h);
+    const laneColor = cssVar('--lane');
+    const accent = cssVar('--accent');
+    const tileColor = cssVar('--tile');
+    const holdColor = cssVar('--hold');
+
+    for (let i = 0; i < LANES; i++) {
+      ctx.fillStyle = i % 2 === 0 ? laneColor : 'transparent';
+      ctx.fillRect(i * laneW, 0, laneW - 1, h);
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.beginPath();
+      ctx.moveTo(i * laneW, 0);
+      ctx.lineTo(i * laneW, h);
+      ctx.stroke();
+    }
+
+    const hitLine = h * 0.82;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, hitLine);
+    ctx.lineTo(w, hitLine);
+    ctx.stroke();
+
+    for (const t of tiles) {
+      if (t.done) continue;
+      const x = t.lane * laneW + 4;
+      const width = laneW - 8;
+      ctx.fillStyle = t.holding ? accent : (t.isHold ? holdColor : tileColor);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      roundRect(ctx, x, t.y, width, t.length, 12);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  function roundRect(ctx, x, y, width, height, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + width, y, x + width, y + height, r);
+    ctx.arcTo(x + width, y + height, x, y + height, r);
+    ctx.arcTo(x, y + height, x, y, r);
+    ctx.arcTo(x, y, x + width, y, r);
+    ctx.closePath();
+  }
+
+  themeSelect.addEventListener('change', () => {
+    document.body.dataset.theme = themeSelect.value;
+    draw();
+  });
+  startBtn.addEventListener('click', startGame);
+  restartBtn.addEventListener('click', startGame);
+  canvas.addEventListener('pointerdown', handlePointerDown);
+  window.addEventListener('pointerup', handlePointerUp);
+  window.addEventListener('pointercancel', handlePointerUp);
+  window.addEventListener('resize', resize);
+
+  resize();
+  draw();
+})();
+</script>
+</body>
+</html>
