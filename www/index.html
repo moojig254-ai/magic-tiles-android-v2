@@ -14,22 +14,27 @@
   body[data-theme="golden"] {
     --bg1: #161028; --bg2: #3a230b; --lane: rgba(255,255,255,0.05);
     --tile: #0b0d14; --tile-border: #ffd166; --hold: #ff9f1c; --accent: #ffd166;
+    --glow: 0 0 22px rgba(255,209,102,0.65);
   }
   body[data-theme="neon"] {
     --bg1: #070913; --bg2: #0f2b3c; --lane: rgba(255,255,255,0.06);
     --tile: #141b33; --tile-border: #00f5d4; --hold: #ff2a85; --accent: #00f5d4;
+    --glow: 0 0 18px rgba(0,245,212,0.55);
   }
   body[data-theme="royal"] {
     --bg1: #120d24; --bg2: #2b184a; --lane: rgba(255,215,120,0.06);
     --tile: #241942; --tile-border: #ffd166; --hold: #c77dff; --accent: #ffd166;
+    --glow: 0 0 18px rgba(255,209,102,0.5);
   }
   body[data-theme="sakura"] {
     --bg1: #1b0d18; --bg2: #4b1838; --lane: rgba(255,182,193,0.08);
     --tile: #33182b; --tile-border: #ff8fab; --hold: #fb6f92; --accent: #ff8fab;
+    --glow: 0 0 18px rgba(255,143,171,0.55);
   }
   body[data-theme="synthwave"] {
     --bg1: #0d0221; --bg2: #3b0764; --lane: rgba(255,0,128,0.08);
     --tile: #240046; --tile-border: #ff007f; --hold: #00bbf9; --accent: #ff007f;
+    --glow: 0 0 18px rgba(255,0,127,0.6);
   }
 
   #hud {
@@ -46,14 +51,17 @@
   select, button {
     background: rgba(15, 20, 40, 0.95); color: #fff; border: 1px solid var(--accent);
     border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
-    touch-action: manipulation;
+    pointer-events: auto; touch-action: manipulation;
   }
-  canvas { display: block; width: 100vw; height: 100vh; background: #140f24; touch-action: none; }
+  canvas {
+    display: block; width: 100vw; height: 100vh; background: #140f24;
+    position: relative; z-index: 1; touch-action: none;
+  }
   #overlay {
     position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 14px;
     background: rgba(10, 12, 24, 0.94); text-align: center; padding: 24px;
-    touch-action: manipulation;
+    pointer-events: auto; touch-action: manipulation;
   }
   #overlay.hidden { display: none; }
   .badge {
@@ -61,9 +69,9 @@
     padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,0.12); color: var(--accent);
   }
   #startBtn {
-    position: relative; z-index: 30;
+    position: relative; z-index: 50; pointer-events: auto;
     padding: 14px 36px; font-size: 17px; font-weight: 800; border-radius: 999px;
-    background: var(--accent); color: #080a12; border: none;
+    background: var(--accent); color: #080a12; border: none; box-shadow: var(--glow);
     touch-action: manipulation;
   }
   .sub { opacity: 0.85; font-size: 14px; max-width: 340px; line-height: 1.5; }
@@ -105,7 +113,7 @@
 (function () {
   const errLog = document.getElementById('errLog');
   function showErr(msg) {
-    if (errLog) errLog.textContent = String(msg || 'Unknown error');
+    if (errLog) errLog.textContent = msg ? String(msg) : '';
   }
   window.addEventListener('error', (e) => showErr(e.message || e.error));
   window.addEventListener('unhandledrejection', (e) => showErr(e.reason && e.reason.message ? e.reason.message : e.reason));
@@ -147,6 +155,16 @@
   if (savedTheme && themeSelect.querySelector('option[value="' + savedTheme + '"]')) {
     themeSelect.value = savedTheme;
     document.body.dataset.theme = savedTheme;
+  }
+
+  function showOverlay() {
+    overlay.classList.remove('hidden');
+    overlay.style.display = 'flex';
+  }
+
+  function hideOverlay() {
+    overlay.classList.add('hidden');
+    overlay.style.display = 'none';
   }
 
   function syncHud() {
@@ -265,4 +283,49 @@
     syncHud();
     if (lives <= 0) {
       running = false; cancelAnimationFrame(rafId); saveBestIfNeeded(); syncHud();
-      overlayTitle.text
+      overlayTitle.textContent = 'Дууслаа';
+      overlaySub.textContent = reason + ' · Оноо: ' + score + ' · Best: ' + bestScore + ' · Max Combo: ' + maxCombo + 'x';
+      startBtn.textContent = 'Дахин тоглох';
+      showOverlay();
+    }
+  }
+
+  let lastStartTs = 0;
+  function forceStart(e) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    const now = Date.now();
+    if (now - lastStartTs < 220) return;
+    lastStartTs = now;
+    showErr('');
+    cancelAnimationFrame(rafId);
+    resize();
+    ensureAudio();
+    resetGame();
+    hideOverlay();
+    running = true;
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function handlePointerDown(e) {
+    if (!running) return;
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const lane = Math.min(LANES - 1, Math.max(0, Math.floor(x / laneW)));
+    const accent = cssVar('--accent') || '#ffd166';
+
+    let target = null;
+    for (const t of tiles) {
+      if (t.done || t.lane !== lane) continue;
+      const bottom = t.y + t.length;
+      if (bottom >= h * 0.35 && t.y <= h + 40) {
+        if (!target || bottom > target.y + target.length) target = t;
+      }
+    }
+
+    if (target) {
+      playTone(target.freq, target.isHold ? 0.45 : 0.18, combo);
+      combo += 1; maxCombo = Math.max(maxCombo, combo);
+      const gained
